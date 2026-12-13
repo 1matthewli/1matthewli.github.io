@@ -1692,10 +1692,31 @@
       const toC = (uVal) => Math.round(cx + uVal * s);
       const toR = (vVal) => Math.round(cy + ((vVal / squishYDiv) * s) / asp);
 
-      const drawWhisker = (wu, wv, chCode) => {
-        const wc = toC(wu);
-        const wr = toR(wv);
-        this.plot(wc, wr, chCode, 0.85 * lumScale, z + 0.14);
+      const drawWhiskerLine = (u0, v0, u1, v1) => {
+        const c0 = toC(u0);
+        const r0 = toR(v0);
+        const c1 = toC(u1);
+        const r1 = toR(v1);
+        const dc = c1 - c0;
+        const dr = r1 - r0;
+        const steps = Math.max(1, Math.abs(dc));
+        const stepDir = dc >= 0 ? 1 : -1;
+        let prevR = r0;
+        for (let i = 0; i <= steps; i++) {
+          const frac = i / steps;
+          const cc = c0 + i * stepDir;
+          const rr = r0 + Math.round(dr * frac);
+          let chCode = 45; // '-'
+          if (i > 0 && rr !== prevR) {
+            chCode = (stepDir > 0) === (rr > prevR) ? 92 : 47; // '\' or '/'
+          } else if (i === steps && dr !== 0 && Math.abs(dr) >= steps * 0.45) {
+            chCode = (stepDir > 0) === (dr > 0) ? 92 : 47;
+          }
+          const lum = (0.76 - frac * 0.28) * lumScale;
+          // Plot at z - 0.01 so whiskers sit cleanly behind cheek fur and emerge seamlessly at every scale!
+          this.plot(cc, rr, chCode, lum, z - 0.01);
+          prevR = rr;
+        }
       };
 
       if (pose === 'sit' || pose === 'box' || pose === 'down' || pose === 'groom') {
@@ -1739,13 +1760,12 @@
           this.plot(noseC, noseR + 1, 119, 0.42, z + 0.22);
         }
 
-        const wy = headY + 1.1;
-        const wx = 4.9 + chonk * 0.2;
+        const wy = headY + 1.05;
+        const wxIn = 3.6 + chonk * 0.2;
+        const wxOut = 6.9 + chonk * 0.2;
         [-1, 1].forEach((side) => {
-          drawWhisker(hx + side * (wx + 0.4), wy - 0.4, 45);
-          drawWhisker(hx + side * (wx + 1.7), wy - 0.7, 45);
-          drawWhisker(hx + side * (wx + 0.5), wy + 0.5, 45);
-          drawWhisker(hx + side * (wx + 1.8), wy + 0.8, side > 0 ? 92 : 47);
+          drawWhiskerLine(hx + side * wxIn, wy - 0.2, hx + side * wxOut, wy - 0.7);
+          drawWhiskerLine(hx + side * wxIn, wy + 0.35, hx + side * (wxOut - 0.15), wy + 1.15);
         });
       } else if (pose === 'loaf') {
         const hx = 4.6 + chonk * 0.2;
@@ -1771,11 +1791,11 @@
         drawLoafEye(eyeRC);
 
         this.plot(toC(hx), toR(hy + 1.25), 118, 0.26, z + 0.22);
-        const wx = 4.6 + chonk * 0.18;
+        const wxIn = 3.4 + chonk * 0.18;
+        const wxOut = 6.5 + chonk * 0.18;
         [-1, 1].forEach((side) => {
-          drawWhisker(hx + side * (wx + 0.3), hy + 0.8, 45);
-          drawWhisker(hx + side * (wx + 1.5), hy + 0.6, 45);
-          drawWhisker(hx + side * (wx + 0.4), hy + 1.6, side > 0 ? 92 : 47);
+          drawWhiskerLine(hx + side * wxIn, hy + 0.75, hx + side * wxOut, hy + 0.35);
+          drawWhiskerLine(hx + side * wxIn, hy + 1.35, hx + side * (wxOut - 0.15), hy + 2.05);
         });
       } else if (pose === 'sleep') {
         const hx = 4.6 + chonk * 0.2;
@@ -1793,8 +1813,8 @@
           this.plot(eyeRC + 1, eyeR, chEye, lumEye, z + 0.22);
         }
         this.plot(toC(hx), toR(hy + 1.15), 118, 0.26, z + 0.22);
-        drawWhisker(hx + 4.3, hy + 0.7, 45);
-        drawWhisker(hx + 5.4, hy + 0.5, 45);
+        drawWhiskerLine(hx + 3.2, hy + 0.65, hx + 6.0, hy + 0.35);
+        drawWhiskerLine(hx + 3.2, hy + 1.25, hx + 5.9, hy + 1.75);
       } else if (pose === 'right' || pose === 'left') {
         const eyeC = toC(sideDir * 9.3);
         const eyeR = toR(-10.5 - bob);
@@ -1814,9 +1834,8 @@
         this.plot(noseC, noseR, 46, 0.22, z + 0.22);
 
         const wy = -9.4 - bob;
-        drawWhisker(sideDir * 12.6, wy - 0.4, 45);
-        drawWhisker(sideDir * 13.9, wy - 0.6, 45);
-        drawWhisker(sideDir * 12.6, wy + 0.5, sideDir > 0 ? 92 : 47);
+        drawWhiskerLine(sideDir * 10.6, wy - 0.2, sideDir * 14.0, wy - 0.65);
+        drawWhiskerLine(sideDir * 10.6, wy + 0.4, sideDir * 13.9, wy + 1.1);
       }
 
       // Floating cute "meow" / "crunch!" / "*bigger!*" bubble rising cleanly above ears
