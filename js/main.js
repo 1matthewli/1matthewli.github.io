@@ -375,6 +375,7 @@
     room.cat.targetBowlId = null;
     room.cat.targetBox = false;
     room.cat.targetPond = false;
+    room.cat.targetTreeIndex = null;
     room.cat.autoTargetX = null;
     room.cat.autoTargetY = null;
     room.cat.targetX = clamped.x;
@@ -420,6 +421,7 @@
         room.eatBowl(clickedBowl);
         room.cat.targetBowlId = null;
         room.cat.targetPond = false;
+        room.cat.targetTreeIndex = null;
         room.cat.targetX = null;
         room.cat.targetY = null;
       } else {
@@ -428,6 +430,7 @@
         room.cat.autoTargetY = null;
         room.cat.targetBox = false;
         room.cat.targetPond = false;
+        room.cat.targetTreeIndex = null;
         room.cat.targetBowlId = clickedBowl.id;
         room.cat.targetX = clickedBowl.x;
         room.cat.targetY = clickedBowl.y;
@@ -442,6 +445,7 @@
       room.cat.targetBowlId = null;
       room.cat.targetBox = false;
       room.cat.targetPond = false;
+      room.cat.targetTreeIndex = null;
       room.cat.autoTargetX = null;
       room.cat.autoTargetY = null;
       room.cat.targetX = room.yarn.x;
@@ -457,6 +461,15 @@
       return;
     }
 
+    // 3b. When big enough (2.0x+), clicking an intact tree takes priority over the giant cat's hitbox
+    // so you can reliably bump/snap a tree even when standing right beside it!
+    const bigTreeIdx = room.cat.scale >= 2.0 ? room.findTreeAt(pos.x, pos.y) : -1;
+    if (bigTreeIdx !== -1) {
+      room.walkToTree(bigTreeIdx);
+      pointerDown = false;
+      return;
+    }
+
     // 4. Clicking/tapping anywhere else on the cat ALWAYS meows (ASCII text) & stays put!
     if (room.isPointOnCat(pos.x, pos.y)) {
       const c = room.cat;
@@ -467,6 +480,7 @@
       c.targetBowlId = null;
       c.targetBox = false;
       c.targetPond = false;
+      c.targetTreeIndex = null;
       c.autoTargetX = null;
       c.autoTargetY = null;
       c.wanderTimer = 3.2;
@@ -478,6 +492,14 @@
     // 5. Clicking/tapping the pond ripples the water AND walks the cat over to the pond bank!
     if (room.isPointOnPond(pos.x, pos.y)) {
       room.walkToPond(pos.x, pos.y);
+      pointerDown = false;
+      return;
+    }
+
+    // 6. Clicking/tapping an intact tree when small walks the cat over to rustle it!
+    const clickedTreeIdx = room.findTreeAt(pos.x, pos.y);
+    if (clickedTreeIdx !== -1) {
+      room.walkToTree(clickedTreeIdx);
       pointerDown = false;
       return;
     }
@@ -551,6 +573,16 @@
         autoWandering: room.cat.autoTargetX !== null,
       },
       box: { x: room.box.x, y: room.box.y },
+      trees: room.trees.map((t) => ({
+        x: t.x,
+        y: t.y,
+        broken: t.broken,
+        fallDir: t.fallDir,
+        fallAngle: Number(t.fallAngle.toFixed(2)),
+        lean: Number(t.lean.toFixed(3)),
+        impacted: t.impacted,
+        regrowScale: Number(t.regrowScale.toFixed(2)),
+      })),
       pond: { x: room.pond.x, y: room.pond.y, ripples: room.pondRipples.length },
       sunbeam: { x: room.sunbeam.x, y: room.sunbeam.y },
       weather: { isNight: room.weather.isNight, rainIntensity: Number(room.weather.rainIntensity.toFixed(2)) },

@@ -399,8 +399,8 @@
 
       // 3. Y-sorted painterly trees, cardboard box (back/front), yarn ball, food bowl, local cat, and remote multiplayer cats
       const entities = [
-        { sortY: room.trees[0].y, fn: () => this.renderTree(room.trees[0], room) },
-        { sortY: room.trees[1].y, fn: () => this.renderTree(room.trees[1], room) },
+        { sortY: room.trees[0].broken && room.trees[0].impacted ? room.trees[0].y - 2.5 : room.trees[0].y, fn: () => this.renderTree(room.trees[0], room) },
+        { sortY: room.trees[1].broken && room.trees[1].impacted ? room.trees[1].y - 2.5 : room.trees[1].y, fn: () => this.renderTree(room.trees[1], room) },
         { sortY: room.cat.y, fn: () => this.renderCat(room, room.cat, true) },
       ];
       if (room.typingBlend < 0.85) {
@@ -685,17 +685,16 @@
       }
     }
 
-    // PAINTERLY INK-WASH VOLUMETRIC PINE TREE (curved trunk, branches, layered shaded foliage clouds!)
+    // PAINTERLY INK-WASH VOLUMETRIC PINE TREE (curved trunk, branches, layered shaded foliage clouds,
+    // plus giant-cat spring leaning, jagged snapped stump, and rotated falling/fallen timber!)
     renderTree(tree, room) {
       const cx = tree.x;
       const cy = tree.y;
-      const s = tree.scale;
+      const regrow = tree.regrowScale !== undefined ? tree.regrowScale : 1.0;
+      const s = tree.scale * regrow;
+      if (s < 0.05) return;
       const t = room.time;
       const asp = this.aspect;
-      const sway = Math.sin(t * 1.4 + tree.seed) * 0.9 + Math.sin(t * 10.5 + tree.seed) * tree.rustle * 1.8;
-
-      // Ground contact shadow
-      this.renderShadowEllipse(cx + 2.5 * s, cy + 1.0 * s, 14.5 * s, 4.2 * s, 0.54);
 
       // Foliage cloud clusters in true-aspect local coords (u, v) where v=0 is ground, negative is UP
       const clusters = [
@@ -709,18 +708,162 @@
         { x: 0.0, y: -33.0, rx: 4.9, ry: 3.7, sw: 1.05 },
       ];
 
-      const radX = Math.ceil(18 * s);
-      const topRows = Math.ceil((40 * s) / asp);
-      const botRows = Math.ceil((3 * s) / asp);
-      const x0 = Math.max(0, Math.floor(cx - radX));
-      const x1 = Math.min(this.cols - 1, Math.ceil(cx + radX));
-      const y0 = Math.max(0, Math.floor(cy - topRows));
-      const y1 = Math.min(this.rows - 1, Math.ceil(cy + botRows));
+      if (!tree.broken) {
+        const sway = Math.sin(t * 1.4 + tree.seed) * 0.9 + Math.sin(t * 10.5 + tree.seed) * tree.rustle * 1.8;
+        const lean = tree.lean || 0;
+        const hasLean = Math.abs(lean) > 0.004;
+        const cosL = hasLean ? Math.cos(lean) : 1;
+        const sinL = hasLean ? Math.sin(lean) : 0;
+
+        // Ground contact shadow (shifts gently with lean)
+        this.renderShadowEllipse(cx + (2.5 + lean * 7.0) * s, cy + 1.0 * s, 14.5 * s, 4.2 * s, 0.54);
+
+        const radX = Math.ceil((hasLean ? 26 : 18) * s);
+        const topRows = Math.ceil((40 * s) / asp);
+        const botRows = Math.ceil((3.5 * s) / asp);
+        const x0 = Math.max(0, Math.floor(cx - radX));
+        const x1 = Math.min(this.cols - 1, Math.ceil(cx + radX));
+        const y0 = Math.max(0, Math.floor(cy - topRows));
+        const y1 = Math.min(this.rows - 1, Math.ceil(cy + botRows));
+
+        for (let r = y0; r <= y1; r++) {
+          const v0 = ((r - cy) * asp) / s;
+          for (let c = x0; c <= x1; c++) {
+            const u0 = (c - cx) / s;
+            const u = hasLean ? u0 * cosL + v0 * sinL : u0;
+            const v = hasLean ? -u0 * sinL + v0 * cosL : v0;
+
+            let bestFoliage = 1e9;
+            let bestNx = 0;
+            let bestNy = 0;
+
+            for (let i = 0; i < clusters.length; i++) {
+              const cl = clusters[i];
+              const cu = u - (cl.x + sway * cl.sw);
+              const cv = v - cl.y;
+              const d = sdEllipse(cu, cv, 0, 0, cl.rx, cl.ry);
+              if (d < bestFoliage) {
+                bestFoliage = d;
+                bestNx = cu / cl.rx;
+                bestNy = cv / cl.ry;
+              }
+            }
+
+            const noiseVal = WIND_TABLE[(((Math.floor(u * 6 + tree.seed * 7)) & NOISE_MASK) << 8) | ((Math.floor(v * 6 + tree.seed * 11)) & NOISE_MASK)];
+            const dLeaf = bestFoliage + (noiseVal - 0.5) * 2.8;
+
+            if (dLeaf < 0.0) {
+              const nz = Math.sqrt(Math.max(0.12, 1 - clamp(bestNx * bestNx * 0.65 + bestNy * bestNy * 0.65, 0, 0.92)));
+              const wnx = hasLean ? bestNx * cosL - bestNy * sinL : bestNx;
+              const wny = hasLean ? bestNx * sinL + bestNy * cosL : bestNy;
+              // Half-Lambert directional moonlight from top-left for rich cohesive ink-wash canopy
+              const ndotl = -wnx * 0.48 - wny * 0.50 + nz * 0.62;
+              const wrap = clamp(ndotl * 0.5 + 0.5, 0, 1);
+              const rim = smoothstep(-1.3, -0.05, dLeaf) * 0.16;
+              const heightLift = clamp((-v - 12) / 26, 0, 1) * 0.14;
+              const lum = clamp(0.22 + wrap * 0.54 + rim + heightLift + (noiseVal - 0.5) * 0.16, 0.22, 0.94);
+
+              const rIdx = Math.min(TREE_RAMP.length - 1, Math.floor(lum * TREE_RAMP.length));
+              const ch = TREE_RAMP.charCodeAt(rIdx);
+              this.plot(c, r, ch, lum, tree.y + 0.15);
+              continue;
+            }
+
+            // Curved tapered organic trunk, root flare, and spreading lower boughs
+            const curve = Math.sin(v * 0.12 + tree.seed) * 0.85 + sway * clamp(-v / 32, 0, 1) * 0.22;
+            const dTrunk = sdCapsule(u, v, curve * 0.3, 0.4, curve, -20.5, 2.3, 1.0);
+            const dRootL = sdCapsule(u, v, 0.0, -1.2, -3.4, 0.8, 1.1, 0.45);
+            const dRootR = sdCapsule(u, v, 0.0, -1.2, 3.2, 0.9, 1.0, 0.45);
+            const dBoughL = sdCapsule(u, v, curve * 0.7, -11.5, -7.2 + sway * 0.45, -15.2, 0.95, 0.45);
+            const dBoughR = sdCapsule(u, v, curve * 0.8, -13.0, 6.8 + sway * 0.48, -16.2, 0.9, 0.42);
+            const dWood = Math.min(dTrunk, dRootL, dRootR, dBoughL, dBoughR);
+
+            if (dWood < 0.0) {
+              const side = clamp((u - curve) / 2.2, -1, 1);
+              const bark = clamp(0.48 - side * 0.18 + (noiseVal - 0.5) * 0.12, 0.24, 0.78);
+              const ch = dWood < -0.6 ? (noiseVal > 0.5 ? 72 : 73) : (side < 0 ? 47 : 92);
+              this.plot(c, r, ch, bark, tree.y);
+            }
+          }
+        }
+        return;
+      }
+
+      // BROKEN TREE: Upright splintered stump + gravity-toppled trunk, boughs, and 3D canopy!
+      const fallAngle = tree.fallAngle || 0;
+      const fallDir = tree.fallDir || 1;
+      const landFrac = clamp(fallAngle / 1.48, 0, 1);
+      const breakV = -5.2;
+      const pivotU = Math.sin(breakV * 0.12 + tree.seed) * 0.85;
+      const dropV = smoothstep(0.45, 1.48, fallAngle) * 2.4;
+      const slideU = fallDir * smoothstep(0.18, 1.48, fallAngle) * 2.5;
+      const worldPivotU = pivotU + slideU;
+      const worldPivotV = breakV + dropV;
+      const a = fallDir * fallAngle;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const fallSway = Math.sin(t * 10.5 + tree.seed) * tree.rustle * 1.4 * (1 - landFrac * 0.65);
+
+      const stumpZ = tree.impacted ? tree.y - 1.2 : tree.y;
+      const fallZ = tree.impacted ? tree.y - 2.6 : tree.y;
+
+      // Ground shadows under both the jagged stump and the toppled trunk/canopy
+      this.renderShadowEllipse(cx + 1.5 * s, cy + 1.0 * s, 7.2 * s, 2.5 * s, 0.46);
+      this.renderShadowEllipse(
+        cx + fallDir * (2.5 + 19.5 * landFrac) * s,
+        cy + (1.0 + 0.6 * landFrac) * s,
+        (14.5 + 8.0 * landFrac) * s,
+        (4.2 + 1.4 * landFrac) * s,
+        0.48
+      );
+
+      const minU = fallDir > 0 ? -18 * s : -44 * s;
+      const maxU = fallDir > 0 ? 44 * s : 18 * s;
+      const topU = 40 * Math.cos(fallAngle * 0.82) + 18;
+      const botU = 4 + 14.5 * landFrac;
+      const x0 = Math.max(0, Math.floor(cx + minU));
+      const x1 = Math.min(this.cols - 1, Math.ceil(cx + maxU));
+      const y0 = Math.max(0, Math.floor(cy - Math.ceil((topU * s) / asp)));
+      const y1 = Math.min(this.rows - 1, Math.ceil(cy + Math.ceil((botU * s) / asp)));
 
       for (let r = y0; r <= y1; r++) {
         const v = ((r - cy) * asp) / s;
         for (let c = x0; c <= x1; c++) {
           const u = (c - cx) / s;
+
+          // 1. Upright splintered stump left in the meadow
+          if (Math.abs(u) < 6.5 && v >= breakV - 2.2 && v <= 2.2) {
+            const jag = Math.sin(u * 2.4 + tree.seed) * 0.85 + Math.cos(u * 4.3 + tree.seed) * 0.4;
+            const snapTop = breakV - jag;
+            if (v >= snapTop) {
+              const curveS = Math.sin(v * 0.12 + tree.seed) * 0.85;
+              const dTrunkS = sdCapsule(u, v, curveS * 0.3, 0.4, curveS, -20.5, 2.3, 1.0);
+              const dRootL = sdCapsule(u, v, 0.0, -1.2, -3.4, 0.8, 1.1, 0.45);
+              const dRootR = sdCapsule(u, v, 0.0, -1.2, 3.2, 0.9, 1.0, 0.45);
+              const dStump = Math.min(dTrunkS, dRootL, dRootR);
+              if (dStump < 0.0) {
+                const noiseVal = WIND_TABLE[(((Math.floor(u * 6 + tree.seed * 7)) & NOISE_MASK) << 8) | ((Math.floor(v * 6 + tree.seed * 11)) & NOISE_MASK)];
+                const isSplinter = v < snapTop + 1.45;
+                if (isSplinter) {
+                  const spLum = clamp(0.76 + (noiseVal - 0.5) * 0.22, 0.64, 0.94);
+                  const spCh = u < -0.5 ? 47 : u > 0.5 ? 92 : (noiseVal > 0.45 ? 94 : 124); // '/', '\', '^', '|'
+                  this.plot(c, r, spCh, spLum, stumpZ + 0.05);
+                } else {
+                  const side = clamp((u - curveS) / 2.2, -1, 1);
+                  const bark = clamp(0.48 - side * 0.18 + (noiseVal - 0.5) * 0.12, 0.24, 0.78);
+                  const ch = dStump < -0.6 ? (noiseVal > 0.5 ? 72 : 73) : (side < 0 ? 47 : 92);
+                  this.plot(c, r, ch, bark, stumpZ);
+                }
+              }
+            }
+          }
+
+          // 2. Rotating / fallen upper trunk, boughs, and shaded 3D foliage canopy
+          const du = u - worldPivotU;
+          const dv = v - worldPivotV;
+          const ut = pivotU + du * cosA + dv * sinA;
+          const vt = breakV - du * sinA + dv * cosA;
+          if (ut < -19 || ut > 19 || vt < -40 || vt > breakV + 2.2) continue;
 
           let bestFoliage = 1e9;
           let bestNx = 0;
@@ -728,8 +871,8 @@
 
           for (let i = 0; i < clusters.length; i++) {
             const cl = clusters[i];
-            const cu = u - (cl.x + sway * cl.sw);
-            const cv = v - cl.y;
+            const cu = ut - (cl.x + fallSway * cl.sw);
+            const cv = vt - cl.y;
             const d = sdEllipse(cu, cv, 0, 0, cl.rx, cl.ry);
             if (d < bestFoliage) {
               bestFoliage = d;
@@ -738,38 +881,53 @@
             }
           }
 
-          const noiseVal = WIND_TABLE[(((Math.floor(u * 6 + tree.seed * 7)) & NOISE_MASK) << 8) | ((Math.floor(v * 6 + tree.seed * 11)) & NOISE_MASK)];
+          const noiseVal = WIND_TABLE[(((Math.floor(ut * 6 + tree.seed * 7)) & NOISE_MASK) << 8) | ((Math.floor(vt * 6 + tree.seed * 11)) & NOISE_MASK)];
           const dLeaf = bestFoliage + (noiseVal - 0.5) * 2.8;
 
           if (dLeaf < 0.0) {
             const nz = Math.sqrt(Math.max(0.12, 1 - clamp(bestNx * bestNx * 0.65 + bestNy * bestNy * 0.65, 0, 0.92)));
-            // Half-Lambert directional moonlight from top-left for rich cohesive ink-wash canopy
-            const ndotl = -bestNx * 0.48 - bestNy * 0.50 + nz * 0.62;
+            const wnx = bestNx * cosA - bestNy * sinA;
+            const wny = bestNx * sinA + bestNy * cosA;
+            const ndotl = -wnx * 0.48 - wny * 0.50 + nz * 0.62;
             const wrap = clamp(ndotl * 0.5 + 0.5, 0, 1);
             const rim = smoothstep(-1.3, -0.05, dLeaf) * 0.16;
-            const heightLift = clamp((-v - 12) / 26, 0, 1) * 0.14;
-            const lum = clamp(0.22 + wrap * 0.54 + rim + heightLift + (noiseVal - 0.5) * 0.16, 0.22, 0.94);
+            const heightLift = clamp((-vt - 12) / 26, 0, 1) * 0.11 * (1 - landFrac * 0.45);
+            const lum = clamp(0.22 + wrap * 0.54 + rim + heightLift + (noiseVal - 0.5) * 0.16, 0.22, 0.92);
 
             const rIdx = Math.min(TREE_RAMP.length - 1, Math.floor(lum * TREE_RAMP.length));
             const ch = TREE_RAMP.charCodeAt(rIdx);
-            this.plot(c, r, ch, lum, tree.y + 0.15);
+            this.plot(c, r, ch, lum, fallZ + 0.15);
             continue;
           }
 
-          // Curved tapered organic trunk, root flare, and spreading lower boughs
-          const curve = Math.sin(v * 0.12 + tree.seed) * 0.85 + sway * clamp(-v / 32, 0, 1) * 0.22;
-          const dTrunk = sdCapsule(u, v, curve * 0.3, 0.4, curve, -20.5, 2.3, 1.0);
-          const dRootL = sdCapsule(u, v, 0.0, -1.2, -3.4, 0.8, 1.1, 0.45);
-          const dRootR = sdCapsule(u, v, 0.0, -1.2, 3.2, 0.9, 1.0, 0.45);
-          const dBoughL = sdCapsule(u, v, curve * 0.7, -11.5, -7.2 + sway * 0.45, -15.2, 0.95, 0.45);
-          const dBoughR = sdCapsule(u, v, curve * 0.8, -13.0, 6.8 + sway * 0.48, -16.2, 0.9, 0.42);
-          const dWood = Math.min(dTrunk, dRootL, dRootR, dBoughL, dBoughR);
+          const jagFall = Math.sin(ut * 2.4 + tree.seed) * 0.85 + Math.cos(ut * 4.3 + tree.seed) * 0.4;
+          const snapBot = breakV - jagFall;
+          if (vt <= snapBot) {
+            const curve = Math.sin(vt * 0.12 + tree.seed) * 0.85 + fallSway * clamp(-vt / 32, 0, 1) * 0.22;
+            const dTrunk = sdCapsule(ut, vt, curve * 0.3, 0.4, curve, -20.5, 2.3, 1.0);
+            const dBoughL = sdCapsule(ut, vt, curve * 0.7, -11.5, -7.2 + fallSway * 0.45, -15.2, 0.95, 0.45);
+            const dBoughR = sdCapsule(ut, vt, curve * 0.8, -13.0, 6.8 + fallSway * 0.48, -16.2, 0.9, 0.42);
+            const dWood = Math.min(dTrunk, dBoughL, dBoughR);
 
-          if (dWood < 0.0) {
-            const side = clamp((u - curve) / 2.2, -1, 1);
-            const bark = clamp(0.48 - side * 0.18 + (noiseVal - 0.5) * 0.12, 0.24, 0.78);
-            const ch = dWood < -0.6 ? (noiseVal > 0.5 ? 72 : 73) : (side < 0 ? 47 : 92);
-            this.plot(c, r, ch, bark, tree.y);
+            if (dWood < 0.0) {
+              const isBreakEdge = vt > snapBot - 1.4;
+              if (isBreakEdge) {
+                const spLum = clamp(0.76 + (noiseVal - 0.5) * 0.22, 0.64, 0.94);
+                const spCh = fallAngle > 0.9 ? (noiseVal > 0.5 ? 60 : 62) : (ut < 0 ? 47 : 92); // '<', '>', '/', '\'
+                this.plot(c, r, spCh, spLum, fallZ + 0.06);
+              } else {
+                const side = clamp((ut - curve) / 2.2, -1, 1);
+                const bark = clamp(0.48 - side * 0.18 * cosA - side * 0.14 * sinA + (noiseVal - 0.5) * 0.12, 0.24, 0.78);
+                let ch;
+                if (fallAngle > 0.92) {
+                  // Horizontal timber grain once fallen onto the meadow
+                  ch = dWood < -0.6 ? (noiseVal > 0.5 ? 61 : 45) : 95; // '=', '-', '_'
+                } else {
+                  ch = dWood < -0.6 ? (noiseVal > 0.5 ? 72 : 73) : (side < 0 ? 47 : 92);
+                }
+                this.plot(c, r, ch, bark, fallZ);
+              }
+            }
           }
         }
       }

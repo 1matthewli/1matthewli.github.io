@@ -11,6 +11,8 @@
   const GROW_WORDS = ['*bigger!*', 'fluffier~', 'chonk +1', 'big chonk', 'mega chonk', 'absolute unit', 'meadow titan', 'oh lawd'];
   const BOX_FIT_WORDS = ['if i fits...', 'cozy~', '*tucks in*'];
   const BOX_BIG_WORDS = ['*squish*', 'liquid cat', 'totally fits'];
+  const TREE_CREAK_WORDS = ['*creak*', 'timber?', 'heavy~', '*groan*'];
+  const TREE_BREAK_WORDS = ['*CRACK!*', '*TIMBER!*', 'oops~', 'too big!'];
 
   const STORAGE_KEY = 'matthew_ascii_messages_v1';
 
@@ -135,6 +137,7 @@
         targetBowlId: null,
         targetBox: false,
         targetPond: false,
+        targetTreeIndex: null,
         inBox: false,
         boxCooldown: 0,
 
@@ -184,10 +187,42 @@
         meowIndex: 0,
       };
 
-      // Two painterly windswept trees framing the clearing
+      // Two painterly windswept trees framing the clearing (bend under big cats, snap under giant cats!)
       this.trees = [
-        { x: 38, y: 42, scale: 1.15, rustle: 0, seed: 17 },
-        { x: 174, y: 60, scale: 1.0, rustle: 0, seed: 43 },
+        {
+          x: 38,
+          y: 42,
+          scale: 1.15,
+          rustle: 0,
+          seed: 17,
+          lean: 0,
+          leanVel: 0,
+          creakCooldown: 0,
+          broken: false,
+          fallDir: 1,
+          fallAngle: 0,
+          fallVel: 0,
+          impacted: false,
+          regrowTimer: 0,
+          regrowScale: 1.0,
+        },
+        {
+          x: 174,
+          y: 60,
+          scale: 1.0,
+          rustle: 0,
+          seed: 43,
+          lean: 0,
+          leanVel: 0,
+          creakCooldown: 0,
+          broken: false,
+          fallDir: -1,
+          fallAngle: 0,
+          fallVel: 0,
+          impacted: false,
+          regrowTimer: 0,
+          regrowScale: 1.0,
+        },
       ];
 
       // Minimalist open cardboard box tucked near the left clearing ("if I fits, I sits")
@@ -774,6 +809,7 @@
       c.targetBowlId = null;
       c.targetBox = false;
       c.targetPond = true;
+      c.targetTreeIndex = null;
       c.autoTargetX = null;
       c.autoTargetY = null;
       c.targetX = dest.x;
@@ -781,11 +817,137 @@
       c.wanderTimer = 5.0;
     }
 
+    findTreeAt(rx, ry) {
+      for (let i = 0; i < this.trees.length; i++) {
+        const t = this.trees[i];
+        if (t.broken || t.regrowScale < 0.65) continue;
+        const s = t.scale * t.regrowScale;
+        const dx = rx - t.x;
+        const dy = ry - t.y;
+        // Trunk hit region
+        if (Math.abs(dx) <= 5.2 * s && dy >= -14.0 * s && dy <= 2.0 * s) {
+          return i;
+        }
+        // Layered foliage canopy hit region
+        const cx = dx / (13.5 * s);
+        const cy = (dy + 13.5 * s) / (8.5 * s);
+        if (cx * cx + cy * cy <= 1.0) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    walkToTree(treeIndex) {
+      const c = this.cat;
+      if (this.typingMode) return;
+      const t = this.trees[treeIndex];
+      if (!t || t.broken || t.regrowScale < 0.65) return;
+      this.leaveBox(2.8);
+      c.targetBowlId = null;
+      c.targetBox = false;
+      c.targetPond = false;
+      c.targetTreeIndex = treeIndex;
+      c.autoTargetX = null;
+      c.autoTargetY = null;
+      c.targetX = t.x;
+      c.targetY = t.y;
+      c.wanderTimer = 5.0;
+    }
+
+    nudgeTree(tree, dirX, forceCaption) {
+      if (!tree || tree.broken || tree.regrowScale < 0.65) return;
+      const dir = dirX >= 0 ? 1 : -1;
+      const c = this.cat;
+      const pushStrength = clamp(0.95 + (c.scale - 2.0) * 0.55, 0.85, 1.85);
+      tree.leanVel = clamp(tree.leanVel + dir * 2.2 * pushStrength, -3.4, 3.4);
+      tree.lean = clamp(tree.lean + dir * 0.045, -0.32, 0.32);
+      tree.rustle = 1.0;
+
+      const s = tree.scale * tree.regrowScale;
+      for (let k = 0; k < 6; k++) {
+        this.spawnLeaf(
+          tree.x + (Math.random() - 0.5) * 16 * s,
+          tree.y - (9 + Math.random() * 8) * s,
+          dir * (3.0 + Math.random() * 4.5),
+          0
+        );
+      }
+
+      if (forceCaption || tree.creakCooldown <= 0) {
+        tree.creakCooldown = 1.85;
+        c.meowTimer = 1.45;
+        c.meowText = TREE_CREAK_WORDS[Math.floor(Math.random() * TREE_CREAK_WORDS.length)];
+      }
+    }
+
+    breakTree(tree) {
+      if (!tree || tree.broken || tree.regrowScale < 0.65) return;
+      const c = this.cat;
+      const u = this.getBaseUnitScale();
+      const s = tree.scale * tree.regrowScale;
+
+      // Bias fall direction inward on edge-hugging trees so the full fallen canopy stays on screen!
+      let dir = c.x <= tree.x ? 1 : -1;
+      if (tree.x < this.cols * 0.28) dir = 1;
+      else if (tree.x > this.cols * 0.72) dir = -1;
+
+      tree.broken = true;
+      tree.fallDir = dir;
+      tree.fallAngle = Math.max(0.06, Math.abs(tree.lean) * (Math.sign(tree.lean) === dir ? 1 : 0));
+      tree.fallVel = 0.85;
+      tree.impacted = false;
+      tree.lean = 0;
+      tree.leanVel = 0;
+      tree.rustle = 1.0;
+      tree.regrowTimer = 45.0;
+
+      c.meowTimer = 2.05;
+      c.meowText = TREE_BREAK_WORDS[Math.floor(Math.random() * TREE_BREAK_WORDS.length)];
+
+      // Trunk snap shockwave at the break
+      this.ripples.push({
+        x: tree.x,
+        y: tree.y,
+        radius: 3.0 * u,
+        maxRadius: Math.min(54 * u, 30 * s + 16 * u),
+        speed: 38 * u,
+      });
+
+      // Wood splinters bursting from the snapped trunk (~v = -5.2 -> ~3 rows up)
+      const splinterChars = [47, 92, 45, 44, 124]; // '/', '\', '-', ',', '|'
+      const breakY = tree.y - 3.0 * s;
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2 + Math.random() * 0.4;
+        const spd = (7.5 + Math.random() * 10.5) * u;
+        this.crumbs.push({
+          x: tree.x + (Math.random() - 0.5) * 3.0 * s,
+          y: breakY + (Math.random() - 0.5) * 1.6 * s,
+          vx: Math.cos(ang) * spd + dir * 3.5 * u,
+          vy: Math.sin(ang) * spd * 0.55 - 3.8 * u,
+          life: 0,
+          maxLife: 0.75 + Math.random() * 0.45,
+          ch: splinterChars[k % splinterChars.length],
+        });
+      }
+
+      // Immediate burst of pine needles shaken free by the crack
+      for (let k = 0; k < 9; k++) {
+        this.spawnLeaf(
+          tree.x + (Math.random() - 0.5) * 18 * s,
+          tree.y - (10 + Math.random() * 9) * s,
+          dir * (4.0 + Math.random() * 5.0),
+          -0.6
+        );
+      }
+    }
+
     walkToBox() {
       const c = this.cat;
       if (this.typingMode) return;
       c.targetBowlId = null;
       c.targetPond = false;
+      c.targetTreeIndex = null;
       c.autoTargetX = null;
       c.autoTargetY = null;
       c.targetBox = true;
@@ -798,6 +960,7 @@
       const c = this.cat;
       c.inBox = true;
       c.targetBox = false;
+      c.targetTreeIndex = null;
       c.targetX = null;
       c.targetY = null;
       c.autoTargetX = null;
@@ -1195,6 +1358,7 @@
 
       for (let i = 0; i < this.trees.length; i++) {
         const t = this.trees[i];
+        if (t.broken || t.regrowScale < 0.65) continue;
         if (Math.hypot(t.x - c.x, t.y - c.y) < 46 * u) {
           t.rustle = 0.9;
           for (let k = 0; k < 4; k++) {
@@ -1217,6 +1381,7 @@
       const catR = Math.min(3.6 * s, 9.0 * u);
       for (let i = 0; i < this.trees.length; i++) {
         const t = this.trees[i];
+        if (t.broken || t.regrowScale < 0.65) continue;
         const dx = x - t.x;
         const dy = (y - t.y) * 1.65;
         const dist = Math.hypot(dx, dy);
@@ -1329,10 +1494,52 @@
           c.targetY = null;
           c.targetBowlId = null;
           c.targetBox = false;
+          c.targetTreeIndex = null;
           c.autoTargetX = null;
           c.autoTargetY = null;
           this.leaveBox(2.8);
           c.wanderTimer = 4.5 + Math.random() * 3.5;
+        } else if (c.targetTreeIndex !== null) {
+          const targetTree = this.trees[c.targetTreeIndex];
+          if (!targetTree || targetTree.broken || targetTree.regrowScale < 0.65) {
+            c.targetTreeIndex = null;
+            c.targetX = null;
+            c.targetY = null;
+          } else {
+            this.leaveBox(2.8);
+            const catR = Math.min(3.6 * (c.scale * u), 9.0 * u);
+            const minD = catR + 3.2 * targetTree.scale;
+            const dx = targetTree.x - c.x;
+            const dy = targetTree.y - c.y;
+            const dist = Math.hypot(dx, dy * 1.65);
+            if (dist <= minD + 3.2 * u) {
+              if (c.scale >= 3.0) {
+                this.breakTree(targetTree);
+              } else if (c.scale >= 2.0) {
+                this.nudgeTree(targetTree, c.x <= targetTree.x ? 1 : -1, true);
+              } else {
+                targetTree.rustle = 0.95;
+                for (let k = 0; k < 4; k++) {
+                  this.spawnLeaf(
+                    targetTree.x + (Math.random() - 0.5) * 14 * targetTree.scale,
+                    targetTree.y - 12 * targetTree.scale,
+                    (c.x <= targetTree.x ? 1 : -1) * 2.5,
+                    0
+                  );
+                }
+              }
+              c.targetTreeIndex = null;
+              c.targetX = null;
+              c.targetY = null;
+              c.vx *= 0.25;
+              c.vy *= 0.25;
+              c.wanderTimer = 3.6 + Math.random() * 2.4;
+            } else {
+              const len = Math.max(0.01, Math.hypot(dx, dy));
+              ix = dx / len;
+              iy = dy / len;
+            }
+          }
         } else if (c.targetBox) {
           const dx = this.box.x - c.x;
           const dy = this.box.y - c.y;
@@ -1435,7 +1642,29 @@
           c.vx = lerp(c.vx, targetVx, 1 - Math.exp(-accel * clampedDt));
           c.vy = lerp(c.vy, targetVy, 1 - Math.exp(-accel * clampedDt));
 
-          const nextPos = this.clampToRoom(c.x + c.vx * clampedDt, c.y + c.vy * clampedDt);
+          const rawNextX = c.x + c.vx * clampedDt;
+          const rawNextY = c.y + c.vy * clampedDt;
+
+          // Giant cats (2.0x+) bend trees when bumping into them; mega cats (3.0x+) snap the trunk!
+          if (c.scale >= 2.0) {
+            const catR = Math.min(3.6 * (c.scale * u), 9.0 * u);
+            for (let i = 0; i < this.trees.length; i++) {
+              const t = this.trees[i];
+              if (t.broken || t.regrowScale < 0.65) continue;
+              const minD = catR + 3.2 * t.scale;
+              const distNext = Math.hypot(rawNextX - t.x, (rawNextY - t.y) * 1.65);
+              const toward = (t.x - c.x) * c.vx + (t.y - c.y) * c.vy;
+              if (distNext < minD + 1.8 * u && toward > 0.5) {
+                if (c.scale >= 3.0) {
+                  this.breakTree(t);
+                } else if (t.creakCooldown <= 0 || Math.abs(t.leanVel) < 0.8) {
+                  this.nudgeTree(t, c.x <= t.x ? 1 : -1, false);
+                }
+              }
+            }
+          }
+
+          const nextPos = this.clampToRoom(rawNextX, rawNextY);
           movedX = nextPos.x - c.x;
           movedY = nextPos.y - c.y;
           movedDist = Math.hypot(movedX, movedY);
@@ -1936,14 +2165,101 @@
         }
       }
 
-      // Tree brushing rustle
+      // Tree brushing rustle, spring lean, falling timber physics, and slow sapling regrowth
+      const MAX_FALL_ANGLE = 1.48;
       for (let i = 0; i < this.trees.length; i++) {
         const t = this.trees[i];
-        const d = Math.hypot(t.x - c.x, (t.y - c.y) * 1.45);
-        if (d < (16 + c.scale * 4) * t.scale && c.speed > 3.0 && t.rustle < 0.35) {
-          t.rustle = 0.9;
-          for (let k = 0; k < 3; k++) {
-            this.spawnLeaf(t.x + (Math.random() - 0.5) * 16 * t.scale, t.y - 12 * t.scale, c.vx * 0.12, 0);
+        if (t.creakCooldown > 0) t.creakCooldown = Math.max(0, t.creakCooldown - clampedDt);
+
+        if (t.broken) {
+          if (t.fallAngle < MAX_FALL_ANGLE || Math.abs(t.fallVel) > 0.01) {
+            // Gravity torque accelerates the toppling pine trunk around the splintered pivot
+            const grav = 2.6 + 5.4 * Math.sin(Math.max(0.18, t.fallAngle));
+            t.fallVel += grav * clampedDt;
+            t.fallAngle += t.fallVel * clampedDt;
+
+            if (t.fallAngle >= MAX_FALL_ANGLE) {
+              t.fallAngle = MAX_FALL_ANGLE;
+              if (!t.impacted) {
+                t.impacted = true;
+                t.fallVel = -Math.min(1.5, Math.abs(t.fallVel) * 0.26);
+                t.rustle = 1.0;
+
+                const s = t.scale * t.regrowScale;
+                const impactX = clamp(t.x + t.fallDir * 22 * s, 4, this.cols - 5);
+                const impactY = clamp(t.y + 1.0 * s, 6, this.rows - 4);
+                this.ripples.push({
+                  x: impactX,
+                  y: impactY,
+                  radius: 3.5 * u,
+                  maxRadius: Math.min(62 * u, 34 * s + 18 * u),
+                  speed: 40 * u,
+                });
+
+                // Burst of pine needles & meadow debris when the canopy slams onto the grass
+                for (let k = 0; k < 12; k++) {
+                  this.spawnLeaf(
+                    impactX + (Math.random() - 0.5) * 18 * s,
+                    impactY - (1.0 + Math.random() * 5.0) * s,
+                    t.fallDir * (2.5 + Math.random() * 5.5) + (Math.random() - 0.5) * 4.0,
+                    -1.2 - Math.random() * 1.4
+                  );
+                }
+                const debrisChars = [44, 46, 45, 47, 92]; // ',', '.', '-', '/', '\'
+                for (let k = 0; k < 8; k++) {
+                  const ang = (k / 8) * Math.PI * 2 + Math.random() * 0.5;
+                  const spd = (6.0 + Math.random() * 7.5) * u;
+                  this.crumbs.push({
+                    x: impactX + (Math.random() - 0.5) * 10 * s,
+                    y: impactY,
+                    vx: Math.cos(ang) * spd,
+                    vy: -Math.abs(Math.sin(ang)) * spd * 0.5 - 2.6 * u,
+                    life: 0,
+                    maxLife: 0.65 + Math.random() * 0.35,
+                    ch: debrisChars[k % debrisChars.length],
+                  });
+                }
+              } else if (Math.abs(t.fallVel) < 0.24) {
+                t.fallVel = 0;
+              } else {
+                t.fallVel = -Math.abs(t.fallVel) * 0.22;
+              }
+            }
+          }
+
+          t.regrowTimer -= clampedDt;
+          if (t.regrowTimer <= 0) {
+            t.broken = false;
+            t.fallAngle = 0;
+            t.fallVel = 0;
+            t.impacted = false;
+            t.lean = 0;
+            t.leanVel = 0;
+            t.regrowScale = 0.14;
+            t.rustle = 0.75;
+          }
+        } else {
+          if (t.regrowScale < 1.0) {
+            t.regrowScale = Math.min(1.0, t.regrowScale + clampedDt * 0.28);
+          }
+
+          // Damped harmonic spring restores a bumped tree back upright
+          if (Math.abs(t.lean) > 0.0005 || Math.abs(t.leanVel) > 0.0005) {
+            const leanAcc = -28.0 * t.lean - 5.2 * t.leanVel;
+            t.leanVel += leanAcc * clampedDt;
+            t.lean = clamp(t.lean + t.leanVel * clampedDt, -0.34, 0.34);
+            if (Math.abs(t.lean) < 0.0008 && Math.abs(t.leanVel) < 0.005) {
+              t.lean = 0;
+              t.leanVel = 0;
+            }
+          }
+
+          const d = Math.hypot(t.x - c.x, (t.y - c.y) * 1.45);
+          if (t.regrowScale >= 0.65 && d < (16 + c.scale * 4) * t.scale && c.speed > 3.0 && t.rustle < 0.35) {
+            t.rustle = 0.9;
+            for (let k = 0; k < 3; k++) {
+              this.spawnLeaf(t.x + (Math.random() - 0.5) * 16 * t.scale, t.y - 12 * t.scale, c.vx * 0.12, 0);
+            }
           }
         }
         t.rustle = Math.max(0, t.rustle - clampedDt * 1.15);
@@ -1952,8 +2268,11 @@
       this.ambientLeafTimer -= clampedDt;
       if (this.ambientLeafTimer <= 0) {
         this.ambientLeafTimer = 2.0 + Math.random() * 2.4;
-        const src = this.trees[Math.floor(Math.random() * this.trees.length)];
-        this.spawnLeaf(src.x + (Math.random() - 0.5) * 14 * src.scale, src.y - 14 * src.scale, 1.2, 0);
+        const intactTrees = this.trees.filter((tr) => !tr.broken && tr.regrowScale >= 0.65);
+        if (intactTrees.length > 0) {
+          const src = intactTrees[Math.floor(Math.random() * intactTrees.length)];
+          this.spawnLeaf(src.x + (Math.random() - 0.5) * 14 * src.scale, src.y - 14 * src.scale, 1.2, 0);
+        }
       }
 
       const nameDist = Math.hypot((c.x - this.nameAnchor.x) * 0.55, (c.y - (this.nameAnchor.y + 6)) * 1.45);
