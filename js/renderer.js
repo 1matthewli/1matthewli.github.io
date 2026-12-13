@@ -1442,14 +1442,15 @@
             0.98
           );
 
-          // Pose-specific anatomical shading (soft inner ear hollows, subtle chin shadow, 3D far-leg depth)
+          // Pose-specific anatomical shading (soft inner ear hollows, subtle feathered chin shadow, 3D far-leg depth)
           if (pose === 'sit' || pose === 'box' || pose === 'down' || pose === 'groom') {
             const vb = res.vb;
             const headY = pose === 'sit' || pose === 'box' ? -13.9 : -13.6;
             const hx = pose === 'groom' ? res.headShiftX : 0;
 
-            if (sdEllipse(u, vb, 0, headY + 5.8, 2.2, 2.4) < 0) {
-              lum = clamp(lum + 0.1, 0, 0.96);
+            const dChestFluff = sdEllipse(u, vb, 0, headY + 6.0, 2.5, 2.6);
+            if (dChestFluff < 0.9) {
+              lum = clamp(lum + smoothstep(0.9, -1.6, dChestFluff) * 0.085, 0, 0.96);
             }
 
             const inEarL = sdTriangle(u, vb, hx - 3.2, headY - 2.0, hx - 3.6 - lEarTw * 0.3, headY - 5.1 + lEarTw, hx - 1.6, headY - 2.8);
@@ -1458,8 +1459,9 @@
               lum *= 0.58;
             }
 
-            if (Math.abs(u - hx) < 3.5 && vb > headY + 2.7 && vb < headY + 4.1) {
-              lum *= 0.78;
+            const dChin = sdEllipse(u, vb, hx, headY + 3.45, 3.2, 0.9);
+            if (dChin < 0.85) {
+              lum *= 1 - smoothstep(0.85, -0.85, dChin) * 0.13;
             }
             if (pose === 'groom' && res.dRaisedPaw < res.dMain) {
               lum = clamp(lum + 0.16, 0, 0.98);
@@ -1470,7 +1472,8 @@
             const inEarL = sdTriangle(u, res.vb, hx - 3.0, hy - 1.8, hx - 3.4, hy - 4.7, hx - 1.4, hy - 2.6);
             const inEarR = sdTriangle(u, res.vb, hx + 2.9, hy - 1.8, hx + 3.3, hy - 4.7, hx + 1.4, hy - 2.6);
             if (inEarL < 0 || inEarR < 0) lum *= 0.58;
-            if (Math.abs(u - hx) < 3.6 && res.vb > hy + 2.4 && res.vb < hy + 3.6) lum *= 0.78;
+            const dLoafChin = sdEllipse(u, res.vb, hx, hy + 3.0, 3.2, 0.85);
+            if (dLoafChin < 0.85) lum *= 1 - smoothstep(0.85, -0.85, dLoafChin) * 0.13;
           } else if (pose === 'sleep') {
             const hx = res.hx;
             const hy = res.hy;
